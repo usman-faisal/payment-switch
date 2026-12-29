@@ -45,6 +45,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: helm lint chart
+      - run: docker run --rm -v "$PWD/deploy/terraform:/work:ro" -w /work hashicorp/terraform:1.14 fmt -check
       - run: make kind-test
 
   e2e:

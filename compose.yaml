@@ -96,7 +96,8 @@ services:
 
   connect-outbox:
     image: quay.io/debezium/connect:3.0
-    entrypoint: ["curl", "-fsS", "-X", "PUT", "-H", "Content-Type: application/json"]
+    # Connect answers its health check before it accepts new connectors, so an early refusal is retried.
+    entrypoint: ["curl", "-fsS", "--retry", "15", "--retry-delay", "2", "--retry-all-errors", "-X", "PUT", "-H", "Content-Type: application/json"]
     command: ["-d", "@/outbox.json", "http://connect:8083/connectors/outbox/config"]
     volumes: ["./deploy/connect/outbox.json:/outbox.json:ro"]
     depends_on:
@@ -216,6 +217,15 @@ services:
     healthcheck:
       <<: *health
       test: wget -qO- http://127.0.0.1:3000/healthz
+
+  docs:
+    image: swaggerapi/swagger-ui:v5.29.0
+    restart: unless-stopped
+    environment:
+      SWAGGER_JSON: /openapi.yaml
+      SUPPORTED_SUBMIT_METHODS: "[]"
+    volumes: ["./api/openapi.yaml:/openapi.yaml:ro"]
+    ports: ["127.0.0.1:18081:8080"]
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0

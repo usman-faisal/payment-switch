@@ -45,6 +45,7 @@ Amounts are in minor units. Two other test cards: `4000000000000002` is declined
 | | |
 |---|---|
 | Merchant dashboard | http://localhost:13001 |
+| API reference (Swagger UI) | http://localhost:18081 |
 | Traces | http://localhost:16686 |
 | Metrics dashboard | http://localhost:13000/d/payment-switch |
 | Gateway logs | http://localhost:15601, create a data view for `gateway-*` |
@@ -53,6 +54,8 @@ Amounts are in minor units. Two other test cards: `4000000000000002` is declined
 `make down` removes everything, including the data.
 
 `GET /v1/payments?status=declined&limit=20` lists payments, newest first. Pass the `next` value of a page as `after` to get the one before it.
+
+The API is described in [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3). The end-to-end tests compare every gateway response with it, so the reference cannot drift from what the API does.
 
 `POST /v1/graphql` answers the same questions in GraphQL, read-only, with the same key and rate limit:
 
@@ -81,7 +84,9 @@ claude mcp add payment-switch -e DEMO_MERCHANT_KEY="$DEMO_MERCHANT_KEY" -- "$PWD
 make kind-test
 ```
 
-This creates a throwaway [kind](https://kind.sigs.k8s.io) cluster, installs the chart, and restarts all three services while 300 payments are sent. It passes only if all 300 are approved and each is in the ledger once.
+This creates a throwaway [kind](https://kind.sigs.k8s.io) cluster, installs the chart with Terraform, and restarts all three services while 300 payments are sent. It passes only if all 300 are approved and each is in the ledger once.
+
+`deploy/terraform` is the Terraform module that installs the chart. It refuses replica counts above the number of Kafka partitions, and it takes the name of a Secret instead of its values, so credentials never reach the Terraform state. After the install, the test runs `terraform plan` again and fails if the cluster differs from the code.
 
 ## Tests
 
@@ -95,6 +100,7 @@ make e2e
 - 20 simultaneous requests with one idempotency key create one payment
 - a payment with no issuer answer is reversed and never reaches the ledger
 - an event delivered to Kafka again is posted once
+- every response, errors included, matches the OpenAPI document
 - payments are listed in order, page by page, and the dashboard shows them without exposing the API key
 - GraphQL returns the same payment as REST, and needs the API key
 - killing the ledger, the notifier and Kafka Connect during traffic loses nothing

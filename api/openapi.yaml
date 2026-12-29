@@ -1,0 +1,187 @@
+openapi: 3.0.3
+info:
+  title: Payment Switch API
+  version: 1.0.0
+  description: Card payments for merchants, reached through the Kong gateway. Amounts are in minor units.
+servers:
+  - url: http://localhost:18000
+security:
+  - merchantKey: []
+paths:
+  /v1/payments:
+    post:
+      operationId: createPayment
+      summary: Authorise a payment
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A repeated key returns the first payment and never charges again.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentRequest" }
+      responses:
+        "200":
+          description: The key was used before, this is the payment it created.
+          headers:
+            Idempotency-Replayed:
+              schema: { type: string, enum: ["true"] }
+          content: &payment
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "201":
+          description: The issuer approved or declined the payment.
+          content: *payment
+        "202":
+          description: The issuer has not answered, so the payment is being reversed.
+          content: *payment
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Error" }
+    get:
+      operationId: listPayments
+      summary: List payments, newest first
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/Status" }
+        - name: after
+          in: query
+          description: The next value of the previous page.
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: One page of payments.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, next]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Payment" }
+                  next: { type: string, description: Empty on the last page. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Error" }
+  /v1/payments/{id}:
+    get:
+      operationId: getPayment
+      summary: Look up one payment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The payment.
+          content: *payment
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Error" }
+  /v1/graphql:
+    post:
+      operationId: graphql
+      summary: Query payments with GraphQL, read-only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, example: "{ payments(first: 5) { nodes { id amount status } next } }" }
+                operationName: { type: string }
+                variables: { type: object }
+      responses:
+        "200":
+          description: The result. Query errors are in errors, as GraphQL defines.
+          content: &graphql
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                anyOf:
+                  - required: [data]
+                  - required: [errors]
+                properties:
+                  data: { type: object, nullable: true }
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      required: [message]
+                      properties:
+                        message: { type: string }
+        "400":
+          description: The body is not a GraphQL request.
+          content: *graphql
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+components:
+  securitySchemes:
+    merchantKey: { type: apiKey, in: header, name: apikey }
+  responses:
+    Error:
+      description: The API refused the request or failed.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error: { type: string }
+    Unauthorized:
+      description: The gateway does not know the API key.
+      content: &gateway
+        application/json:
+          schema:
+            type: object
+            required: [message]
+            properties:
+              message: { type: string }
+    RateLimited:
+      description: Too many requests in this second.
+      content: *gateway
+  schemas:
+    Status:
+      type: string
+      enum: [pending, approved, declined, reversing, reversed]
+    PaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [card_number, amount, currency]
+      properties:
+        card_number: { type: string, minLength: 12, maxLength: 19, example: "4111111111111111" }
+        amount: { type: integer, format: int64, minimum: 1, maximum: 999999999999, example: 12550 }
+        currency: { type: string, enum: [PKR, USD, AED] }
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [id, merchant_id, reference, amount, currency, card_last4, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_id: { type: string }
+        reference: { type: string }
+        amount: { type: integer, format: int64 }
+        currency: { type: string }
+        card_last4: { type: string, minLength: 4, maxLength: 4 }
+        status: { $ref: "#/components/schemas/Status" }
+        response_code: { type: string, description: ISO 8583 response code from the issuer. }
+        created_at: { type: string, format: date-time }
