@@ -1,7 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Status } from "../../../components/status";
 import { money, time } from "../../../lib/format";
 import { getPayment } from "../../../lib/payments";
+
+export const metadata: Metadata = { title: "Payment" };
 
 export default async function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const payment = await getPayment((await params).id);
@@ -13,7 +17,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
       <h1>{money(payment.amount, payment.currency)}</h1>
       <dl>
         <dt>Status</dt>
-        <dd><span className={`status ${payment.status}`}>{payment.status}</span></dd>
+        <dd><Status value={payment.status} /></dd>
         <dt>Reference</dt>
         <dd>{payment.reference}</dd>
         <dt>Card</dt>

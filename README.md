@@ -92,6 +92,8 @@ make e2e
 - one trace covers the API, the issuer call, the ledger and the webhook
 - gateway logs can be found by request ID and do not contain the API key
 
+The dashboard's tests render its components with React Testing Library, run them through axe, and check that every colour token keeps WCAG AA contrast in the light and dark themes.
+
 CI runs both, `make kind-test` and the dashboard's own tests, plus a short fuzz run of the ISO 8583 parser.
 
 ## Design decisions
