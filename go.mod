@@ -4,6 +4,7 @@ go 1.27.2
 
 require (
 	github.com/google/uuid v1.6.0
+	github.com/graph-gophers/graphql-go v1.11.3
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/prometheus/client_golang v1.25.0

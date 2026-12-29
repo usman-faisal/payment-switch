@@ -285,7 +285,7 @@ configs:
           url: http://api:8080
           routes:
             - name: payments
-              paths: ["/v1/payments"]
+              paths: ["/v1/payments", "/v1/graphql"]
               strip_path: false
       consumers:
         - username: demo

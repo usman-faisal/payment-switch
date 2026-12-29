@@ -54,6 +54,15 @@ Amounts are in minor units. Two other test cards: `4000000000000002` is declined
 
 `GET /v1/payments?status=declined&limit=20` lists payments, newest first. Pass the `next` value of a page as `after` to get the one before it.
 
+`POST /v1/graphql` answers the same questions in GraphQL, read-only, with the same key and rate limit:
+
+```bash
+curl localhost:18000/v1/graphql -H "apikey: $DEMO_MERCHANT_KEY" -H "Content-Type: application/json" \
+  -d '{"query":"{ payments(status: DECLINED, first: 5) { nodes { id amount currency createdAt } next } }"}'
+```
+
+The schema is in [schema.graphql](internal/graph/schema.graphql). Query depth and length are limited.
+
 ### Ask an assistant about a payment
 
 `cmd/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server with two tools, `list_payments` and `get_payment`. It goes through Kong with the merchant's key, so it sees what that merchant sees and nothing else. With the stack running:
@@ -87,6 +96,7 @@ make e2e
 - a payment with no issuer answer is reversed and never reaches the ledger
 - an event delivered to Kafka again is posted once
 - payments are listed in order, page by page, and the dashboard shows them without exposing the API key
+- GraphQL returns the same payment as REST, and needs the API key
 - killing the ledger, the notifier and Kafka Connect during traffic loses nothing
 - a failing webhook is retried with growing delays, then dead-lettered
 - one trace covers the API, the issuer call, the ledger and the webhook

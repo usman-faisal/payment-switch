@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/usman-faisal/payment-switch/internal/graph"
 	"github.com/usman-faisal/payment-switch/internal/issuer"
 	"github.com/usman-faisal/payment-switch/internal/payment"
 	"github.com/usman-faisal/payment-switch/internal/platform"
@@ -46,6 +47,7 @@ func run(ctx context.Context) error {
 	mux.Handle("POST /v1/payments", otelhttp.NewHandler(http.HandlerFunc(h.create), "POST /v1/payments"))
 	mux.Handle("GET /v1/payments", otelhttp.NewHandler(http.HandlerFunc(h.list), "GET /v1/payments"))
 	mux.Handle("GET /v1/payments/{id}", otelhttp.NewHandler(http.HandlerFunc(h.get), "GET /v1/payments/{id}"))
+	mux.Handle("POST /v1/graphql", otelhttp.NewHandler(graph.Handler(store), "POST /v1/graphql"))
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := pool.Ping(r.Context()); err != nil {

@@ -1,0 +1,30 @@
+type Query {
+  payment(id: ID!): Payment
+  "Newest first. Pass the page's next value as after to get the following page."
+  payments(status: PaymentStatus, first: Int! = 20, after: ID): PaymentPage!
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  REVERSING
+  REVERSED
+}
+
+type PaymentPage {
+  nodes: [Payment!]!
+  next: ID
+}
+
+type Payment {
+  id: ID!
+  reference: String!
+  "Minor units, as a string because Int has only 32 bits."
+  amount: String!
+  currency: String!
+  cardLast4: String!
+  status: PaymentStatus!
+  responseCode: String
+  createdAt: String!
+}
