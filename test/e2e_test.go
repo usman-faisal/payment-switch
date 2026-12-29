@@ -234,6 +234,24 @@ func TestPaymentsAreListedInPages(t *testing.T) {
 	}
 }
 
+func TestGraphQLReturnsThePayment(t *testing.T) {
+	p := pay(t, uuid.NewString(), approvedCard, 4_200)
+	query := map[string]any{
+		"query":     `query($id: ID!) { payment(id: $id) { id amount status } }`,
+		"variables": map[string]string{"id": p.ID},
+	}
+	status, _, _ := call(t, http.MethodPost, gateway+"/v1/graphql", query, nil)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("without a key: got %d", status)
+	}
+	_, _, data := call(t, http.MethodPost, gateway+"/v1/graphql", query,
+		map[string]string{"apikey": os.Getenv("DEMO_MERCHANT_KEY")})
+	want := `{"data":{"payment":{"id":"` + p.ID + `","amount":"4200","status":"APPROVED"}}}`
+	if got := strings.TrimSpace(string(data)); got != want {
+		t.Fatalf("got %s", got)
+	}
+}
+
 func TestDashboardShowsPayment(t *testing.T) {
 	p := pay(t, uuid.NewString(), approvedCard, 12345)
 	status, _, page := call(t, http.MethodGet, dashboard+"/payments/"+p.ID, nil, nil)
