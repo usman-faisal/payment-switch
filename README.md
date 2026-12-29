@@ -1,0 +1,107 @@
+# payment-switch
+
+A small card payment switch. It authorises payments with an issuer over ISO 8583, records them in a double-entry ledger, and tells merchants through signed webhooks.
+
+The problem it works on: a payment commits in one database, but the ledger and the merchant's webhook live elsewhere. If a process dies between those steps, money and records disagree. Here every later step is driven by an event that commits together with the payment.
+
+```mermaid
+flowchart LR
+  client[Merchant] -->|HTTP, API key| kong[Kong]
+  kong --> api[Payments API]
+  api <-->|ISO 8583 over TCP| issuer[Issuer simulator]
+  api -->|payment + outbox row, one transaction| pg[(PostgreSQL)]
+  pg -->|WAL| debezium[Debezium]
+  debezium --> kafka[[Kafka]]
+  kafka --> ledger[Ledger] --> pg
+  kafka --> notifier[Notifier]
+  notifier <-->|retry and dead-letter queues| rabbit[[RabbitMQ]]
+  notifier -->|signed webhook| hook[Merchant endpoint]
+  kong -->|access log| logstash[Logstash] --> es[(Elasticsearch)] --> kibana[Kibana]
+  api & ledger & notifier -.->|OpenTelemetry| jaeger[Jaeger]
+  api & ledger & notifier -.-> prom[Prometheus] -.-> grafana[Grafana]
+```
+
+## Run it
+
+Needs Docker with about 6 GB of memory. Go 1.27 is needed only for the tests and the benchmark.
+
+```bash
+make up
+```
+
+This writes random local passwords to `.env` and starts everything. Then make a payment:
+
+```bash
+. ./.env
+curl -i localhost:18000/v1/payments \
+  -H "apikey: $DEMO_MERCHANT_KEY" -H "Idempotency-Key: order-1" -H "Content-Type: application/json" \
+  -d '{"card_number":"4111111111111111","amount":12550,"currency":"PKR"}'
+```
+
+Amounts are in minor units. Two other test cards: `4000000000000002` is declined, and `4000000000000044` never gets an answer, so the payment is reversed.
+
+| | |
+|---|---|
+| Traces | http://localhost:16686 |
+| Metrics dashboard | http://localhost:13000/d/payment-switch |
+| Gateway logs | http://localhost:15601, create a data view for `gateway-*` |
+| Queues | http://localhost:15672, user `switch`, password in `.env` |
+
+`make down` removes everything, including the data.
+
+## Tests
+
+```bash
+make test
+make e2e
+```
+
+`make test` runs the unit tests. `make e2e` runs against the live stack and checks that:
+
+- 20 simultaneous requests with one idempotency key create one payment
+- a payment with no issuer answer is reversed and never reaches the ledger
+- an event delivered to Kafka again is posted once
+- killing the ledger, the notifier and Kafka Connect during traffic loses nothing
+- a failing webhook is retried with growing delays, then dead-lettered
+- one trace covers the API, the issuer call, the ledger and the webhook
+- gateway logs can be found by request ID and do not contain the API key
+
+CI runs both, plus a short fuzz run of the ISO 8583 parser.
+
+## Design decisions
+
+**Outbox read from the WAL.** The API never writes to Kafka itself, so it cannot save a payment and lose its event. The outbox row is inserted and deleted in the same transaction: Debezium still sees the insert in the WAL, and the table stays empty.
+
+**At least once, with a check at the end.** Kafka may deliver an event twice. The ledger stores each event ID in the same transaction as its entries, so a repeat changes nothing. Webhooks can also arrive twice; each carries its event ID so the merchant can do the same check.
+
+**Unknown is not declined.** When the issuer does not answer, the card may still have been charged. The payment moves to `reversing` and an ISO 8583 reversal is sent until the issuer confirms it. The same loop picks up payments left behind by an API that crashed.
+
+**Kafka for events, RabbitMQ for deliveries.** The ledger needs ordered, replayable events. A webhook needs its own delay and attempt count, and one slow merchant should not hold up a partition. Each retry delay has its own queue with a TTL, so a long wait never blocks a short one.
+
+**Card numbers.** Only the last four digits are stored. The hash used to detect a reused idempotency key is an HMAC, because a plain hash of a card number can be reversed by trying all of them.
+
+## Benchmark
+
+`GATEWAY_RATE_PER_SECOND=100000 make up`, then `make bench`: 30 seconds of approved payments through Kong. The issuer simulator waits 5 ms before it answers. Everything, including the load generator, ran on one Apple M1 Pro laptop with 8 CPUs and 7.65 GB given to Docker.
+
+| 32 clients | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Payments per second | 734 | 766 | 708 |
+| Response p50 | 32.1 ms | 33.2 ms | 34.9 ms |
+| Response p99 | 217 ms | 190 ms | 208 ms |
+| Commit to ledger p50 | 1.2 s | 0.9 s | 1.4 s |
+| Commit to ledger p99 | 5.3 s | 4.3 s | 4.9 s |
+| Approved / posted | 22059 / 22059 | 23012 / 23012 | 21255 / 21255 |
+
+With 8 clients it handled 297 payments per second, and the ledger was 51 ms behind at the median.
+
+The first version read all partitions in one loop and committed each offset separately. At 32 clients the ledger fell about 28 seconds behind at the median. One worker per partition and batched offset commits brought that to about one second, at the cost of some throughput on the API side, since both now compete for the same CPUs.
+
+## Limitations
+
+- The issuer is a simulator and the ISO 8583 support is a small ASCII subset: nine fields, no MAC, no PIN block, no network management messages. It has not been tested against a real scheme.
+- It handles test card numbers only and is not PCI DSS compliant. There is no TLS between services.
+- Kafka, PostgreSQL, RabbitMQ and Elasticsearch each run as one node, so this shows recovery after a crash, not high availability.
+- There are no refunds, captures, settlement files or currency conversion.
+- Dead-lettered webhooks stay in their queue until someone looks at them. There is no replay tool.
+- `processed_events` grows forever. A real system would remove rows older than the Kafka retention.
