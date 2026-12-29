@@ -7,6 +7,8 @@ The problem it works on: a payment commits in one database, but the ledger and t
 ```mermaid
 flowchart LR
   client[Merchant] -->|HTTP, API key| kong[Kong]
+  dashboard[Next.js dashboard] --> kong
+  assistant[AI assistant] -->|MCP| mcp[MCP server] --> kong
   kong --> api[Payments API]
   api <-->|ISO 8583 over TCP| issuer[Issuer simulator]
   api -->|payment + outbox row, one transaction| pg[(PostgreSQL)]
@@ -42,12 +44,35 @@ Amounts are in minor units. Two other test cards: `4000000000000002` is declined
 
 | | |
 |---|---|
+| Merchant dashboard | http://localhost:13001 |
 | Traces | http://localhost:16686 |
 | Metrics dashboard | http://localhost:13000/d/payment-switch |
 | Gateway logs | http://localhost:15601, create a data view for `gateway-*` |
 | Queues | http://localhost:15672, user `switch`, password in `.env` |
 
 `make down` removes everything, including the data.
+
+`GET /v1/payments?status=declined&limit=20` lists payments, newest first. Pass the `next` value of a page as `after` to get the one before it.
+
+### Ask an assistant about a payment
+
+`cmd/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server with two tools, `list_payments` and `get_payment`. It goes through Kong with the merchant's key, so it sees what that merchant sees and nothing else. With the stack running:
+
+```bash
+go build -o bin/mcp ./cmd/mcp
+. ./.env
+claude mcp add payment-switch -e DEMO_MERCHANT_KEY="$DEMO_MERCHANT_KEY" -- "$PWD/bin/mcp"
+```
+
+### Kubernetes
+
+`chart/` is a Helm chart for the API, the ledger and the notifier. PostgreSQL, Kafka, RabbitMQ and the gateway are expected to exist already. The values file lists the settings, and the credentials come from a Secret you create.
+
+```bash
+make kind-test
+```
+
+This creates a throwaway [kind](https://kind.sigs.k8s.io) cluster, installs the chart, and restarts all three services while 300 payments are sent. It passes only if all 300 are approved and each is in the ledger once.
 
 ## Tests
 
@@ -61,12 +86,13 @@ make e2e
 - 20 simultaneous requests with one idempotency key create one payment
 - a payment with no issuer answer is reversed and never reaches the ledger
 - an event delivered to Kafka again is posted once
+- payments are listed in order, page by page, and the dashboard shows them without exposing the API key
 - killing the ledger, the notifier and Kafka Connect during traffic loses nothing
 - a failing webhook is retried with growing delays, then dead-lettered
 - one trace covers the API, the issuer call, the ledger and the webhook
 - gateway logs can be found by request ID and do not contain the API key
 
-CI runs both, plus a short fuzz run of the ISO 8583 parser.
+CI runs both, `make kind-test` and the dashboard's own tests, plus a short fuzz run of the ISO 8583 parser.
 
 ## Design decisions
 
@@ -102,6 +128,8 @@ The first version read all partitions in one loop and committed each offset sepa
 - The issuer is a simulator and the ISO 8583 support is a small ASCII subset: nine fields, no MAC, no PIN block, no network management messages. It has not been tested against a real scheme.
 - It handles test card numbers only and is not PCI DSS compliant. There is no TLS between services.
 - Kafka, PostgreSQL, RabbitMQ and Elasticsearch each run as one node, so this shows recovery after a crash, not high availability.
+- The dashboard has no login. It uses one merchant's key and listens on localhost only.
+- The API trusts the merchant name that Kong puts in a header, so it must not be reachable without the gateway. The chart does not install a gateway or a network policy.
 - There are no refunds, captures, settlement files or currency conversion.
 - Dead-lettered webhooks stay in their queue until someone looks at them. There is no replay tool.
 - `processed_events` grows forever. A real system would remove rows older than the Kafka retention.
