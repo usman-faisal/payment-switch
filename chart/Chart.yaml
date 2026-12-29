@@ -1,0 +1,5 @@
+apiVersion: v2
+name: payment-switch
+description: Payments API, ledger and webhook notifier
+version: 0.1.0
+appVersion: "0.1.0"

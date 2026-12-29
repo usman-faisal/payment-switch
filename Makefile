@@ -1,4 +1,4 @@
-.PHONY: up down test e2e bench
+.PHONY: up down test e2e bench kind-test
 
 .env:
 	./scripts/generate-env.sh
@@ -18,3 +18,6 @@ e2e: .env
 
 bench: .env
 	set -a; . ./.env; set +a; go run ./cmd/bench
+
+kind-test:
+	./scripts/kind-test.sh

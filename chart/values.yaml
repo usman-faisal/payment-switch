@@ -1,0 +1,34 @@
+image:
+  repository: payment-switch
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Must hold DATABASE_URL, AMQP_URL and REQUEST_HASH_KEY.
+secretName: payment-switch
+
+env:
+  KAFKA_BROKERS: kafka:9092
+  ISSUER_ADDRESS: simulator:8583
+  ISSUER_TIMEOUT: 2s
+  WEBHOOK_RETRY_DELAYS: 1s,3s,10s
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 256Mi }
+
+# More than 6 ledger or notifier pods would be idle: the topic has 6 partitions.
+services:
+  api:
+    replicas: 2
+    port: 8080
+    expose: true
+    secrets: [DATABASE_URL, REQUEST_HASH_KEY]
+  ledger:
+    replicas: 2
+    port: 9100
+    secrets: [DATABASE_URL]
+  notifier:
+    replicas: 2
+    port: 9100
+    secrets: [DATABASE_URL, AMQP_URL]
