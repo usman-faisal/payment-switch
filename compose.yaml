@@ -202,6 +202,21 @@ services:
       timeout: 10s
       retries: 20
 
+  dashboard:
+    build: dashboard
+    image: payment-switch-dashboard
+    restart: unless-stopped
+    environment:
+      GATEWAY_URL: http://kong:8000
+      MERCHANT_KEY: ${DEMO_MERCHANT_KEY}
+    ports: ["127.0.0.1:13001:3000"]
+    depends_on:
+      kong:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      test: wget -qO- http://127.0.0.1:3000/healthz
+
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
     environment:

@@ -31,6 +31,8 @@ create table payments.payments (
 create index payments_unsettled on payments.payments (reverse_after)
   where status in ('pending', 'reversing');
 
+create index payments_by_merchant on payments.payments (merchant_id, created_at desc, id desc);
+
 create table payments.outbox (
   id uuid primary key default gen_random_uuid(),
   aggregatetype text not null,

@@ -26,6 +26,7 @@ import (
 const (
 	gateway       = "http://localhost:18000"
 	simulator     = "http://localhost:18090"
+	dashboard     = "http://localhost:13001"
 	approvedCard  = "4111111111111111"
 	declinedCard  = "4000000000000002"
 	silentCard    = "4000000000000044"
@@ -204,6 +205,43 @@ func TestConcurrentRetriesCreateOnePayment(t *testing.T) {
 	}
 	if other := pay(t, key, approvedCard, 5001); other.status != http.StatusConflict {
 		t.Fatalf("reused key: got %d", other.status)
+	}
+}
+
+func TestPaymentsAreListedInPages(t *testing.T) {
+	var made []string
+	for range 3 {
+		made = append(made, pay(t, uuid.NewString(), declinedCard, 100).ID)
+	}
+	var listed []string
+	after := ""
+	for range made {
+		status, _, data := call(t, http.MethodGet, gateway+"/v1/payments?status=declined&limit=1&after="+after, nil,
+			map[string]string{"apikey": os.Getenv("DEMO_MERCHANT_KEY")})
+		var page struct {
+			Data []result `json:"data"`
+			Next string   `json:"next"`
+		}
+		if err := json.Unmarshal(data, &page); err != nil || len(page.Data) != 1 {
+			t.Fatalf("%d %s", status, data)
+		}
+		listed = append(listed, page.Data[0].ID)
+		after = page.Next
+	}
+	slices.Reverse(listed)
+	if !slices.Equal(made, listed) {
+		t.Fatalf("made %v, listed %v", made, listed)
+	}
+}
+
+func TestDashboardShowsPayment(t *testing.T) {
+	p := pay(t, uuid.NewString(), approvedCard, 12345)
+	status, _, page := call(t, http.MethodGet, dashboard+"/payments/"+p.ID, nil, nil)
+	if status != http.StatusOK || !strings.Contains(string(page), "123.45") {
+		t.Fatalf("got %d, amount missing from the page", status)
+	}
+	if strings.Contains(string(page), os.Getenv("DEMO_MERCHANT_KEY")) {
+		t.Fatal("the page contains the API key")
 	}
 }
 

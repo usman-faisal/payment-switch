@@ -1,3 +1,6 @@
 .git
 bin
 test
+dashboard
+chart
+deploy

@@ -44,6 +44,7 @@ func run(ctx context.Context) error {
 	h := handler{service: service, store: store}
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/payments", otelhttp.NewHandler(http.HandlerFunc(h.create), "POST /v1/payments"))
+	mux.Handle("GET /v1/payments", otelhttp.NewHandler(http.HandlerFunc(h.list), "GET /v1/payments"))
 	mux.Handle("GET /v1/payments/{id}", otelhttp.NewHandler(http.HandlerFunc(h.get), "GET /v1/payments/{id}"))
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +100,28 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Idempotency-Replayed", "true")
 		reply(w, http.StatusOK, p)
 	}
+}
+
+func (h handler) list(w http.ResponseWriter, r *http.Request) {
+	filter, err := payment.ParseFilter(r.URL.Query())
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	limit := filter.Limit
+	filter.Limit++
+	payments, err := h.store.List(r.Context(), r.Header.Get("X-Consumer-Username"), filter)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "list payments", "error", err)
+		fail(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	next := ""
+	if len(payments) > limit {
+		payments = payments[:limit]
+		next = payments[limit-1].ID
+	}
+	reply(w, http.StatusOK, map[string]any{"data": payments, "next": next})
 }
 
 func (h handler) get(w http.ResponseWriter, r *http.Request) {
