@@ -41,20 +41,24 @@ type Filter struct {
 
 func ParseFilter(query url.Values) (Filter, error) {
 	f := Filter{Status: query.Get("status"), After: query.Get("after"), Limit: 20}
+	if limit := query.Get("limit"); limit != "" {
+		// Anything that is not a number becomes 0, which Validate refuses.
+		f.Limit, _ = strconv.Atoi(limit)
+	}
+	return f, f.Validate()
+}
+
+func (f Filter) Validate() error {
 	if f.Status != "" && !slices.Contains(statuses, f.Status) {
-		return f, errors.New("status is not valid")
+		return errors.New("status is not valid")
 	}
 	if f.After != "" && uuid.Validate(f.After) != nil {
-		return f, errors.New("after must be a payment id")
+		return errors.New("after must be a payment id")
 	}
-	if limit := query.Get("limit"); limit != "" {
-		n, err := strconv.Atoi(limit)
-		if err != nil || n < 1 || n > 100 {
-			return f, errors.New("limit must be between 1 and 100")
-		}
-		f.Limit = n
+	if f.Limit < 1 || f.Limit > 100 {
+		return errors.New("limit must be between 1 and 100")
 	}
-	return f, nil
+	return nil
 }
 
 type Payment struct {
@@ -69,6 +73,10 @@ type Payment struct {
 	CreatedAt    time.Time `json:"created_at"`
 
 	traceNumber int
+}
+
+func (p Payment) Final() bool {
+	return p.Status != "pending" && p.Status != "reversing"
 }
 
 type Store struct {
@@ -135,7 +143,8 @@ func (s *Store) Get(ctx context.Context, merchant, id string) (Payment, error) {
 		where merchant_id = $1 and id = $2`, merchant, id))
 }
 
-func (s *Store) List(ctx context.Context, merchant string, f Filter) ([]Payment, error) {
+// Page returns one page of payments, newest first, and the After value of the next one.
+func (s *Store) Page(ctx context.Context, merchant string, f Filter) ([]Payment, string, error) {
 	rows, err := s.pool.Query(ctx, `select `+columns+` from payments.payments
 		where merchant_id = $1
 			and ($2 = '' or status = $2)
@@ -143,15 +152,22 @@ func (s *Store) List(ctx context.Context, merchant string, f Filter) ([]Payment,
 				select created_at, id from payments.payments
 				where merchant_id = $1 and id = nullif($3, '')::uuid))
 		order by created_at desc, id desc
-		limit $4`, merchant, f.Status, f.After, f.Limit)
+		limit $4`, merchant, f.Status, f.After, f.Limit+1)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	payments, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Payment, error) { return scan(row) })
+	if err != nil {
+		return nil, "", err
+	}
 	if payments == nil {
 		payments = []Payment{}
 	}
-	return payments, err
+	if len(payments) > f.Limit {
+		payments = payments[:f.Limit]
+		return payments, payments[f.Limit-1].ID, nil
+	}
+	return payments, "", nil
 }
 
 func (s *Store) Settle(ctx context.Context, id, from, to, responseCode string) (Payment, error) {

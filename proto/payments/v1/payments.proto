@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package payments.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/usman-faisal/payment-switch/internal/gen/payments/v1;paymentsv1";
+
+// Read access to one merchant's payments. The gateway names the merchant.
+service PaymentsService {
+  rpc GetPayment(GetPaymentRequest) returns (GetPaymentResponse);
+  rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+  // Sends the payment now and on every status change, and ends once the status is final.
+  rpc WatchPayment(WatchPaymentRequest) returns (stream WatchPaymentResponse);
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_PENDING = 1;
+  STATUS_APPROVED = 2;
+  STATUS_DECLINED = 3;
+  STATUS_REVERSING = 4;
+  STATUS_REVERSED = 5;
+}
+
+message Payment {
+  string id = 1;
+  string merchant_id = 2;
+  string reference = 3;
+  // In minor units.
+  int64 amount = 4;
+  string currency = 5;
+  string card_last4 = 6;
+  Status status = 7;
+  string response_code = 8;
+  google.protobuf.Timestamp created_at = 9;
+}
+
+message GetPaymentRequest {
+  string id = 1;
+}
+
+message GetPaymentResponse {
+  Payment payment = 1;
+}
+
+message ListPaymentsRequest {
+  // Unspecified lists every status.
+  Status status = 1;
+  // 1 to 100, 20 if not given.
+  int32 page_size = 2;
+  // The next_page_token of the previous page.
+  string page_token = 3;
+}
+
+message ListPaymentsResponse {
+  repeated Payment payments = 1;
+  string next_page_token = 2;
+}
+
+message WatchPaymentRequest {
+  string id = 1;
+}
+
+message WatchPaymentResponse {
+  Payment payment = 1;
+}

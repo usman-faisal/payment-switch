@@ -11,9 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/grpc"
 
+	paymentsv1 "github.com/usman-faisal/payment-switch/internal/gen/payments/v1"
 	"github.com/usman-faisal/payment-switch/internal/graph"
+	"github.com/usman-faisal/payment-switch/internal/grpcapi"
 	"github.com/usman-faisal/payment-switch/internal/issuer"
 	"github.com/usman-faisal/payment-switch/internal/payment"
 	"github.com/usman-faisal/payment-switch/internal/platform"
@@ -54,7 +58,18 @@ func run(ctx context.Context) error {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		}
 	})
-	return platform.Serve(ctx, platform.Env("LISTEN", ":8080"), mux)
+
+	server := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()))
+	paymentsv1.RegisterPaymentsServiceServer(server, grpcapi.New(store, 250*time.Millisecond))
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() { cancel(platform.ServeGRPC(ctx, platform.Env("GRPC_LISTEN", ":9090"), server)) }()
+	err = platform.Serve(ctx, platform.Env("LISTEN", ":8080"), mux)
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	return err
 }
 
 type handler struct {
@@ -94,7 +109,7 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "create payment", "error", err)
 		fail(w, http.StatusInternalServerError, "internal error")
-	case p.Status == "pending" || p.Status == "reversing":
+	case !p.Final():
 		reply(w, http.StatusAccepted, p)
 	case created:
 		reply(w, http.StatusCreated, p)
@@ -110,18 +125,11 @@ func (h handler) list(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	limit := filter.Limit
-	filter.Limit++
-	payments, err := h.store.List(r.Context(), r.Header.Get("X-Consumer-Username"), filter)
+	payments, next, err := h.store.Page(r.Context(), r.Header.Get("X-Consumer-Username"), filter)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "list payments", "error", err)
 		fail(w, http.StatusInternalServerError, "internal error")
 		return
-	}
-	next := ""
-	if len(payments) > limit {
-		payments = payments[:limit]
-		next = payments[limit-1].ID
 	}
 	reply(w, http.StatusOK, map[string]any{"data": payments, "next": next})
 }

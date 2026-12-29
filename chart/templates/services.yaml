@@ -46,6 +46,10 @@ spec:
           ports:
             - name: http
               containerPort: {{ $service.port }}
+            {{- with $service.grpcPort }}
+            - name: grpc
+              containerPort: {{ . }}
+            {{- end }}
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 3
@@ -72,8 +76,14 @@ spec:
     app.kubernetes.io/name: {{ $name }}
     app.kubernetes.io/instance: {{ $.Release.Name }}
   ports:
-    - port: {{ $service.port }}
+    - name: http
+      port: {{ $service.port }}
       targetPort: http
+    {{- with $service.grpcPort }}
+    - name: grpc
+      port: {{ . }}
+      targetPort: grpc
+    {{- end }}
 ---
 {{- end }}
 {{- end }}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	paymentsv1 "github.com/usman-faisal/payment-switch/internal/gen/payments/v1"
 )
 
 const (
@@ -249,6 +257,48 @@ func TestGraphQLReturnsThePayment(t *testing.T) {
 	want := `{"data":{"payment":{"id":"` + p.ID + `","amount":"4200","status":"APPROVED"}}}`
 	if got := strings.TrimSpace(string(data)); got != want {
 		t.Fatalf("got %s", got)
+	}
+}
+
+func TestPaymentIsWatchedOverGRPC(t *testing.T) {
+	connection, err := grpc.NewClient("localhost:18002", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	client := paymentsv1.NewPaymentsServiceClient(connection)
+	ctx, cancel := context.WithTimeout(context.Background(), eventuallyMax)
+	defer cancel()
+
+	p := pay(t, uuid.NewString(), silentCard, 700)
+	// Without a key the gateway refuses the call, whatever merchant the caller claims to be.
+	forged := metadata.AppendToOutgoingContext(ctx, "x-consumer-username", "demo")
+	if _, err := client.GetPayment(forged, &paymentsv1.GetPaymentRequest{Id: p.ID}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("no key: got %v", err)
+	}
+
+	ctx = metadata.AppendToOutgoingContext(ctx, "apikey", os.Getenv("DEMO_MERCHANT_KEY"))
+	stream, err := client.WatchPayment(ctx, &paymentsv1.WatchPaymentRequest{Id: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last paymentsv1.Status
+	for {
+		update, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = update.Payment.Status
+	}
+	if last != paymentsv1.Status_STATUS_REVERSED {
+		t.Fatalf("stream ended on %s", last)
+	}
+	page, err := client.ListPayments(ctx, &paymentsv1.ListPaymentsRequest{PageSize: 1})
+	if err != nil || len(page.Payments) != 1 || page.NextPageToken == "" {
+		t.Fatalf("got %v, %v", page, err)
 	}
 }
 

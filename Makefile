@@ -1,4 +1,4 @@
-.PHONY: up down test e2e bench kind-test
+.PHONY: up down test e2e bench kind-test proto
 
 .env:
 	./scripts/generate-env.sh
@@ -21,3 +21,7 @@ bench: .env
 
 kind-test:
 	./scripts/kind-test.sh
+
+proto:
+	buf lint
+	buf generate
