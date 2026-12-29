@@ -46,7 +46,7 @@ kubectl exec deploy/connect -- curl -fsS -o /dev/null -X PUT -H "Content-Type: a
 # Terraform runs in a container on the cluster's own network, so it does not have to be installed.
 kind get kubeconfig --internal --name payment-switch > "$work/internal"
 terraform() {
-  docker run --rm --network kind -v "$PWD:/repo:ro" -v "$work:/work" -w /repo/deploy/terraform \
+  docker run --rm --network kind --user "$(id -u):$(id -g)" -e HOME=/work -v "$PWD:/repo:ro" -v "$work:/work" -w /repo/deploy/terraform \
     -e TF_DATA_DIR=/work/terraform hashicorp/terraform:1.14 "$@"
 }
 terraform init -input=false -lockfile=readonly
