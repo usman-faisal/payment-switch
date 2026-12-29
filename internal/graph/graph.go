@@ -24,7 +24,7 @@ var schema string
 
 type Store interface {
 	Get(ctx context.Context, merchant, id string) (payment.Payment, error)
-	List(ctx context.Context, merchant string, f payment.Filter) ([]payment.Payment, error)
+	Page(ctx context.Context, merchant string, f payment.Filter) ([]payment.Payment, string, error)
 }
 
 type merchantKey struct{}
@@ -92,16 +92,13 @@ func (r *resolver) Payments(ctx context.Context, args struct {
 	if err != nil {
 		return nil, err
 	}
-	limit := filter.Limit
-	filter.Limit++
-	payments, err := r.store.List(ctx, merchant(ctx), filter)
+	payments, after, err := r.store.Page(ctx, merchant(ctx), filter)
 	if err != nil {
 		return nil, internal(ctx, err)
 	}
 	page := &pageResolver{}
-	if len(payments) > limit {
-		payments = payments[:limit]
-		next := graphql.ID(payments[limit-1].ID)
+	if after != "" {
+		next := graphql.ID(after)
 		page.next = &next
 	}
 	for _, p := range payments {

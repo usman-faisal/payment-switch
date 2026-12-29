@@ -30,15 +30,19 @@ func (f *fakeStore) Get(_ context.Context, merchant, id string) (payment.Payment
 	return payment.Payment{}, payment.ErrNotFound
 }
 
-func (f *fakeStore) List(_ context.Context, merchant string, filter payment.Filter) ([]payment.Payment, error) {
+func (f *fakeStore) Page(_ context.Context, merchant string, filter payment.Filter) ([]payment.Payment, string, error) {
 	f.filter = filter
 	var found []payment.Payment
 	for _, p := range f.payments {
-		if p.MerchantID == merchant && len(found) < filter.Limit {
-			found = append(found, p)
+		if p.MerchantID != merchant {
+			continue
 		}
+		if len(found) == filter.Limit {
+			return found, found[filter.Limit-1].ID, f.err
+		}
+		found = append(found, p)
 	}
-	return found, f.err
+	return found, "", f.err
 }
 
 func ask(t *testing.T, store Store, merchant, query string) (int, string) {

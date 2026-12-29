@@ -22,6 +22,7 @@ services:
   api:
     replicas: 2
     port: 8080
+    grpcPort: 9090
     expose: true
     secrets: [DATABASE_URL, REQUEST_HASH_KEY]
   ledger:

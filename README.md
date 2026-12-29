@@ -6,7 +6,7 @@ The problem it works on: a payment commits in one database, but the ledger and t
 
 ```mermaid
 flowchart LR
-  client[Merchant] -->|HTTP, API key| kong[Kong]
+  client[Merchant] -->|HTTP or gRPC, API key| kong[Kong]
   dashboard[Next.js dashboard] --> kong
   assistant[AI assistant] -->|MCP| mcp[MCP server] --> kong
   kong --> api[Payments API]
@@ -63,6 +63,19 @@ curl localhost:18000/v1/graphql -H "apikey: $DEMO_MERCHANT_KEY" -H "Content-Type
 
 The schema is in [schema.graphql](internal/graph/schema.graphql). Query depth and length are limited.
 
+### gRPC
+
+The same payments can be read over gRPC through Kong on port 18002, with the same key. The service is defined in `proto/payments/v1/payments.proto`: `GetPayment`, `ListPayments`, and `WatchPayment`, a stream that sends every status change and ends when the payment is final. With [grpcurl](https://github.com/fullstorydev/grpcurl):
+
+```bash
+. ./.env
+grpcurl -plaintext -import-path proto -proto payments/v1/payments.proto \
+  -H "apikey: $DEMO_MERCHANT_KEY" -d '{"id":"<payment id>"}' \
+  localhost:18002 payments.v1.PaymentsService/WatchPayment
+```
+
+After changing the proto file, run `make proto`. It needs [buf](https://buf.build), `protoc-gen-go` and `protoc-gen-go-grpc`.
+
 ### Ask an assistant about a payment
 
 `cmd/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server with two tools, `list_payments` and `get_payment`. It goes through Kong with the merchant's key, so it sees what that merchant sees and nothing else. With the stack running:
@@ -97,6 +110,7 @@ make e2e
 - an event delivered to Kafka again is posted once
 - payments are listed in order, page by page, and the dashboard shows them without exposing the API key
 - GraphQL returns the same payment as REST, and needs the API key
+- a payment can be followed over gRPC until it is reversed, and a call without a key is refused
 - killing the ledger, the notifier and Kafka Connect during traffic loses nothing
 - a failing webhook is retried with growing delays, then dead-lettered
 - one trace covers the API, the issuer call, the ledger and the webhook
@@ -142,6 +156,7 @@ The first version read all partitions in one loop and committed each offset sepa
 - Kafka, PostgreSQL, RabbitMQ and Elasticsearch each run as one node, so this shows recovery after a crash, not high availability.
 - The dashboard has no login. It uses one merchant's key and listens on localhost only.
 - The API trusts the merchant name that Kong puts in a header, so it must not be reachable without the gateway. The chart does not install a gateway or a network policy.
+- `WatchPayment` polls the database four times a second for each open stream, which is fine for a few watchers and not for thousands.
 - There are no refunds, captures, settlement files or currency conversion.
 - Dead-lettered webhooks stay in their queue until someone looks at them. There is no replay tool.
 - `processed_events` grows forever. A real system would remove rows older than the Kafka retention.
