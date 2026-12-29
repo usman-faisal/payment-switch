@@ -79,14 +79,21 @@ func call(t *testing.T, method, target string, body any, headers map[string]stri
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.HasPrefix(target, gateway) {
+		matchContract(t, request, response, data)
+	}
 	return response.StatusCode, response.Header, data
+}
+
+func merchantKey() string {
+	return os.Getenv("DEMO_MERCHANT_KEY")
 }
 
 func pay(t *testing.T, key, card string, amount int64) result {
 	t.Helper()
 	status, header, data := call(t, http.MethodPost, gateway+"/v1/payments",
 		map[string]any{"card_number": card, "amount": amount, "currency": "PKR"},
-		map[string]string{"apikey": os.Getenv("DEMO_MERCHANT_KEY"), "Idempotency-Key": key})
+		map[string]string{"apikey": merchantKey(), "Idempotency-Key": key})
 	r := result{status: status, replayed: header.Get("Idempotency-Replayed") == "true", request: header.Get("X-Request-Id")}
 	if err := json.Unmarshal(data, &r); err != nil {
 		t.Fatalf("%d %s", status, data)
@@ -97,7 +104,7 @@ func pay(t *testing.T, key, card string, amount int64) result {
 func lookup(t *testing.T, id string) result {
 	t.Helper()
 	_, _, data := call(t, http.MethodGet, gateway+"/v1/payments/"+id, nil,
-		map[string]string{"apikey": os.Getenv("DEMO_MERCHANT_KEY")})
+		map[string]string{"apikey": merchantKey()})
 	var r result
 	if err := json.Unmarshal(data, &r); err != nil {
 		t.Fatal(err)
@@ -225,7 +232,7 @@ func TestPaymentsAreListedInPages(t *testing.T) {
 	after := ""
 	for range made {
 		status, _, data := call(t, http.MethodGet, gateway+"/v1/payments?status=declined&limit=1&after="+after, nil,
-			map[string]string{"apikey": os.Getenv("DEMO_MERCHANT_KEY")})
+			map[string]string{"apikey": merchantKey()})
 		var page struct {
 			Data []result `json:"data"`
 			Next string   `json:"next"`
@@ -455,7 +462,7 @@ func TestOneTraceCoversEveryService(t *testing.T) {
 	status, _, _ := call(t, http.MethodPost, gateway+"/v1/payments",
 		map[string]any{"card_number": approvedCard, "amount": 4200, "currency": "PKR"},
 		map[string]string{
-			"apikey": os.Getenv("DEMO_MERCHANT_KEY"), "Idempotency-Key": uuid.NewString(),
+			"apikey": merchantKey(), "Idempotency-Key": uuid.NewString(),
 			"traceparent": "00-" + trace + "-00f067aa0ba902b7-01",
 		})
 	if status != http.StatusCreated {

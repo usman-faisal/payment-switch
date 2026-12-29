@@ -43,7 +43,16 @@ kubectl exec deploy/kafka -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server k
 kubectl exec deploy/connect -- curl -fsS -o /dev/null -X PUT -H "Content-Type: application/json" \
   -d @/config/outbox.json http://localhost:8083/connectors/outbox/config
 
-helm install switch chart --wait --timeout 3m
+# Terraform runs in a container on the cluster's own network, so it does not have to be installed.
+kind get kubeconfig --internal --name payment-switch > "$work/internal"
+terraform() {
+  docker run --rm --network kind --user "$(id -u):$(id -g)" -e HOME=/work -v "$PWD:/repo:ro" -v "$work:/work" -w /repo/deploy/terraform \
+    -e TF_DATA_DIR=/work/terraform hashicorp/terraform:1.14 "$@"
+}
+terraform init -input=false -lockfile=readonly
+terraform apply -input=false -auto-approve -state=/work/terraform.tfstate -var kubeconfig=/work/internal
+# Exit code 2 would mean that the cluster already differs from the code.
+terraform plan -input=false -detailed-exitcode -state=/work/terraform.tfstate -var kubeconfig=/work/internal
 
 # The API trusts the merchant header, which Kong sets. Here the test sets it itself.
 kubectl exec deploy/simulator -- sh -c '
